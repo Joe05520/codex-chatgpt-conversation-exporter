@@ -204,39 +204,77 @@
   }
 
   function isCitationFavicon(image) {
-    if (image.getAttribute('alt') !== '' || !image.closest('button[aria-haspopup="dialog"]')) return false;
-    try {
-      const source = new URL(image.currentSrc || image.src);
-      return source.origin === 'https://www.google.com' && source.pathname === '/s2/favicons';
-    } catch (_) {
-      return false;
-    }
+    if (image.getAttribute('alt') !== '') return false;
+    const citation = image.closest('a[data-testid="chatgpt-citation"][aria-haspopup="dialog"], button[aria-haspopup="dialog"]:not([data-message-image])');
+    if (!citation) return false;
+    return [image.currentSrc, image.src].some(src => {
+      try {
+        const source = new URL(src);
+        if (source.protocol !== 'https:') return false;
+        // The signed-in citation link may use the final Google favicon CDN URL.
+        return (source.hostname === 'www.google.com' && source.pathname === '/s2/favicons') ||
+          (/^t\d+\.gstatic\.com$/.test(source.hostname) && source.pathname === '/faviconV2');
+      } catch (_) {
+        return false;
+      }
+    });
   }
 
-  async function prepareAssets(chosen, terms, skipFailed = false) {
+  const inlineImageSelector = '[data-wide-markdown-block-kind="image"]';
+
+  async function loadInlineImage(container, scrollPositions) {
+    const findImage = () => [...container.querySelectorAll('img')]
+      .find(image => !isCitationFavicon(image) && (image.currentSrc || image.getAttribute('src')));
+    const existing = findImage();
+    if (existing) return existing;
+    if (!container.isConnected) throw new Error('原對話中的圖片區塊尚未載入');
+    for (let node = container.parentElement; node; node = node.parentElement) {
+      if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY) && !scrollPositions.has(node)) {
+        scrollPositions.set(node, [node.scrollTop, node.scrollLeft]);
+      }
+    }
+    const page = document.scrollingElement;
+    if (page && !scrollPositions.has(page)) scrollPositions.set(page, [page.scrollTop, page.scrollLeft]);
+    container.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const deadline = Date.now() + 3500;
+    while (container.isConnected && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 60));
+      const image = findImage();
+      if (image) return image;
+    }
+    throw new Error('圖片捲動載入逾時，請在原對話確認圖檔可顯示');
+  }
+
+  async function prepareAssets(chosen, terms, skipFailed, scrollPositions) {
     assetMarkup = new Map();
     assetFailures = [];
     for (const turn of chosen) {
       let mediaIndex = 0;
       for (const part of turn.parts || [turn.body]) {
-        const media = [...part.querySelectorAll('img, svg, canvas')];
+        const media = [...part.querySelectorAll(`img, svg, canvas, ${inlineImageSelector}`)]
+          .filter(node => !node.parentElement?.closest(inlineImageSelector));
         for (const node of media) {
           if (node.localName === 'svg') {
             const rect = node.getBoundingClientRect();
             if (((rect.width > 60 && rect.height > 40) || node.getAttribute('data-d-component') === 'icon') && !node.closest('button')) assetMarkup.set(node, svgSnapshot(node, terms));
-          } else if (node.localName === 'img') {
+          } else if (node.localName === 'img' || node.matches(inlineImageSelector)) {
             // The Sources button favicon is interface decoration, not a message image.
-            if (isCitationFavicon(node) || node.closest('[hidden], .sr-only') || getComputedStyle(node).display === 'none') {
+            if ((node.localName === 'img' && isCitationFavicon(node)) || node.closest('[hidden], .sr-only') || getComputedStyle(node).display === 'none') {
               assetMarkup.set(node, '');
               continue;
             }
             mediaIndex++;
-            const label = `第 ${turns.indexOf(turn)+1} 則訊息，第 ${mediaIndex} 張圖片`;
+            const label = `第 ${turn.number} 則訊息，第 ${mediaIndex} 張圖片`;
+            let image = node.localName === 'img' ? node : null;
             try {
-              const src = await embedImage(node);
-              assetMarkup.set(node, /^data:image\/svg\+xml[;,]/i.test(src) ? embeddedSvgSnapshot(src,terms,node.alt,node.getBoundingClientRect().width) : `<img src="${escapeHtml(src)}" alt="${escapeHtml(redact(node.alt || '圖片', terms))}">`);
+              image ??= await loadInlineImage(node, scrollPositions);
+              const src = await embedImage(image);
+              const markup = /^data:image\/svg\+xml[;,]/i.test(src)
+                ? embeddedSvgSnapshot(src,terms,image.alt,image.getBoundingClientRect().width)
+                : `<img src="${escapeHtml(src)}" alt="${escapeHtml(redact(image.alt || '圖片', terms))}">`;
+              assetMarkup.set(node, node === image ? markup : `<figure>${markup}</figure>`);
             } catch (error) {
-              const alt = redact(node.alt || '未命名圖片',terms);
+              const alt = redact(image?.alt || '未命名圖片',terms);
               assetFailures.push(`${label}（${alt.slice(0,80)}）：${error.message}`);
               assetMarkup.set(node, `<aside class="missing-image" role="note">[圖片未能擷取：${escapeHtml(label)} · ${escapeHtml(alt)}。此處已略過圖片，請參考原對話。]</aside>`);
             }
@@ -432,7 +470,9 @@
       }
       return media.map(item => assetMarkup.get(item) || '').join('');
     }
-    if (tag === 'pre') return `<pre><code>${escapeHtml(redact(codeText(node.querySelector('code') || node), terms))}</code></pre>`;
+    const codeSource = tag === 'pre' ? node.querySelector('code') || node
+      : node.hasAttribute('data-code-block') ? node.querySelector('[data-code-block-source] code') : null;
+    if (codeSource) return `<pre><code>${escapeHtml(redact(codeText(codeSource), terms))}</code></pre>`;
     if (["script", "style", "iframe", "button", "input", "textarea", "select", "form", "svg", "canvas"].includes(tag)) return "";
     if (node.classList.contains("katex")) {
       const tex = node.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
@@ -519,12 +559,13 @@
   async function exportPreview() {
     if (busy || selected.size === 0) return;
     busy = true;
+    const scrollPositions = new Map();
     updateCount();
     root.getElementById("status").textContent = "正在整理所選訊息…";
     try {
       const terms = redactionTerms();
       const chosen = turns.filter(turn => selected.has(turn.key));
-      await prepareAssets(chosen, terms, root.getElementById("skipFailedImages").checked);
+      await prepareAssets(chosen, terms, root.getElementById("skipFailedImages").checked, scrollPositions);
       const chosenSettings = settings();
       chosenSettings.title = redact(chosenSettings.title, terms);
       chosenSettings.author = redact(chosenSettings.author, terms);
@@ -543,6 +584,7 @@
     } catch (error) {
       root.getElementById("status").textContent = `匯出失敗：${error.message}`;
     } finally {
+      for (const [node, [top, left]] of scrollPositions) node.scrollTo({top, left, behavior:'instant'});
       busy = false;
       updateCount();
     }
@@ -559,7 +601,7 @@
     const style = document.createElement("style");
     style.textContent = css;
     root.innerHTML = `<div class="panel" role="dialog" aria-label="ChatGPT 對話選取列印">
-      <header><div class="top"><h1>對話選取列印 · v1.7.1</h1><button class="icon" id="refresh" title="重新擷取訊息">↻</button><button class="icon" id="close" title="關閉">×</button></div>
+      <header><div class="top"><h1>對話選取列印 · v1.7.2</h1><button class="icon" id="refresh" title="重新擷取訊息">↻</button><button class="icon" id="close" title="關閉">×</button></div>
       <p class="hint">選取訊息後匯出；已顯示的圖片和流程圖會一起保留。長對話請捲動載入後按 ↻。</p></header>
       <div class="tools"><button data-select="all">全選</button><button data-select="user">只選提問</button><button data-select="assistant">只選回答</button><button data-select="none">清空</button><button data-select="invert">反選</button></div>
       <div class="search"><input type="text" id="search" placeholder="搜尋訊息內容" aria-label="搜尋訊息內容"><div class="search-actions"><span id="matches"></span><button data-select="matches">加入結果</button><button data-select="clearMatches">取消結果</button></div></div>

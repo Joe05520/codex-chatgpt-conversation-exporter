@@ -4,11 +4,49 @@
       <span aria-hidden="true"><img src="https://www.google.com/s2/favicons?domain=example.invalid&amp;sz=32" alt="" referrerpolicy="no-referrer"></span>
       <span>example.invalid</span>
     </button>
+    <a data-testid="chatgpt-citation" aria-haspopup="dialog" href="https://signed-in.example.invalid/">
+      <img src="https://t0.gstatic.com/faviconV2?url=https%3A%2F%2Fsigned-in.example.invalid&amp;size=16" width="16" height="16" alt="" referrerpolicy="no-referrer">
+      <span>signed-in.example.invalid</span>
+    </a>
   </span>
 </p>
-<p>圖片擷取測試：</p><img src="/nonexistent-export-test.png" alt="故意失敗的測試圖片"><p>這段文字必須保留。</p></div></main><script>
+<p>圖片擷取測試：</p>
+<button type="button" data-message-image aria-haspopup="dialog" aria-label="開啟圖片">
+  <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAVUlEQVR4nK3MWwkAIAwFULsYzWwWsoEJrCCCIMrc7h5wvk9qfYByqYwUsqCRuEARssgRuAgRvnCRavlG2oWODAsR2ZY3Mi9X5FlO5Fx25F9WFLJERhOW3lpuD7PCbwAAAABJRU5ErkJggg==" alt="">
+</button>
+<div id="lazy-image-scroll" style="height: 135px; overflow-y: auto">
+  <div aria-hidden="true" style="height: 480px"></div>
+  <div id="lazy-image-block" data-wide-markdown-block-kind="image" style="min-height: 65px"></div>
+  <div aria-hidden="true" style="height: 160px"></div>
+</div>
+<img id="missing-test-image" src="/nonexistent-export-test.png" alt="故意失敗的測試圖片">
+<p>這段文字必須保留。</p></div></main><script>
+if (new URLSearchParams(location.search).get('broken') === '0') document.getElementById('missing-test-image').remove();
+const scroller = document.getElementById('lazy-image-scroll');
+const placeholder = document.getElementById('lazy-image-block');
+scroller.scrollTop = 27;
+const lazyImageQA = window.lazyImageQA = { initial: scroller.scrollTop, loaded: null, restored: null };
+const lazyImageObserver = new IntersectionObserver(([entry]) => {
+  if (!entry.isIntersecting) return;
+  lazyImageQA.loaded = scroller.scrollTop;
+  const image = new Image();
+  image.alt = '捲動才載入的測試圖片';
+  image.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAMCAIAAADtbgqsAAAAP0lEQVR4nGM44GVINmL4dfcARZrJ1g/VTJ5+hGYy9KNoJlU/umaS9GPRTLx+7JqJ1I9TMzH68WkmqJ+AZvz6ATRbgRjJowbSAAAAAElFTkSuQmCC';
+  placeholder.append(image);
+  lazyImageObserver.disconnect();
+}, { root: scroller });
+lazyImageObserver.observe(placeholder);
 let resolvePayload;const payloadPromise=new Promise(r=>resolvePayload=r);
-window.chrome={runtime:{onMessage:{addListener(fn){window.toggle=fn}},sendMessage:async m=>{window.captured=m.payload;resolvePayload({'preview_test':m.payload});document.getElementById('chatgpt-pdf-picker-host').shadowRoot.getElementById('close').click();return {ok:true}}},storage:{local:{get:async()=>({}),set:async()=>{}},session:{get:()=>payloadPromise,remove:async()=>{}}}};
+window.chrome={runtime:{onMessage:{addListener(fn){window.toggle=fn}},sendMessage:async m=>{
+  window.captured=m.payload;
+  // The real preview is a separate tab. Record the restored scroll before this fixture replaces its source DOM.
+  setTimeout(() => {
+    lazyImageQA.restored = scroller.scrollTop;
+    resolvePayload({'preview_test':m.payload});
+    document.getElementById('chatgpt-pdf-picker-host').shadowRoot.getElementById('close').click();
+  }, 0);
+  return {ok:true};
+}},storage:{local:{get:async()=>({}),set:async()=>{}},session:{get:()=>payloadPromise,remove:async()=>{}}}};
 document.getElementById('run').addEventListener('click',()=>{window.toggle({type:'TOGGLE_PANEL'});const r=document.getElementById('chatgpt-pdf-picker-host').shadowRoot;r.getElementById('export').click()});
 </script>
 <script src="../extension/vendor/katex/katex.min.js"></script><script src="../extension/content.js"></script><script src="../extension/preview.js"></script>
