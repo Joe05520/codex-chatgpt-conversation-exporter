@@ -25,6 +25,9 @@ function markdownInline(node) {
     return node.getAttribute('data-display')==='true' ? `\n\n$$\n${tex}\n$$\n\n` : `$${tex}$`;
   }
   const tag = node.localName;
+  if (tag === "pre" || (["ul", "ol"].includes(tag) && node.querySelector("pre"))) {
+    return `\n\n${markdownBlock(node)}`;
+  }
   const children = [...node.childNodes].map(markdownInline).join("");
   if (["strong", "b"].includes(tag)) return `**${children}**`;
   if (["em", "i"].includes(tag)) return `*${children}*`;
@@ -46,13 +49,23 @@ function markdownBlock(node) {
   if (node.classList.contains("export-rich-component")) return `${node.outerHTML}\n\n`;
   if (tag === "svg") return `${node.outerHTML}\n\n`;
   if (tag === "pre") {
-    const code = node.textContent.trimEnd();
+    const code = node.textContent;
     const longest = Math.max(2, ...[...code.matchAll(/`+/g)].map((match) => match[0].length));
     const fence = "`".repeat(longest + 1);
-    return `${fence}\n${code}\n${fence}\n\n`;
+    const lineEnding = code.endsWith("\n") ? "" : "\n";
+    return `${fence}\n${code}${lineEnding}${fence}\n\n`;
   }
   if (/^h[1-6]$/.test(tag)) return `${"#".repeat(Number(tag[1]))} ${markdownInline(node)}\n\n`;
-  if (tag === "ul" || tag === "ol") return [...node.children].map((li, index) => `${tag === "ol" ? `${index + 1}.` : "-"} ${markdownInline(li).trim()}`).join("\n") + "\n\n";
+  if (tag === "ul" || tag === "ol") {
+    return [...node.children].map((li, index) => {
+      const marker = tag === "ol" ? `${index + 1}. ` : "- ";
+      const content = markdownInline(li).trim();
+      if (!li.querySelector("pre")) return marker + content;
+      const indent = " ".repeat(marker.length);
+      const [first, ...rest] = content.split("\n");
+      return marker + [first, ...rest.map(line => line ? indent + line : "")].join("\n");
+    }).join("\n") + "\n\n";
+  }
   if (tag === "blockquote") return markdownInline(node).trim().split("\n").map((line) => `> ${line}`).join("\n") + "\n\n";
   if (tag === "table") return `${node.outerHTML}\n\n`;
   if (["p", "div", "details", "summary"].includes(tag)) {
@@ -95,7 +108,13 @@ function downloadJson(payload) {
     warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
     messages: payload.turns.map((turn) => ({
       role: turn.role === "assistant" ? "assistant" : "user",
-      text: (() => {const container=document.createElement('div');container.innerHTML=turn.html||'';return window.ConversationFormats ? ConversationFormats.plainText(container).trim() : turn.text;})(),
+      text: (() => {
+        if (!window.ConversationFormats) return turn.text;
+        const container = document.createElement("div");
+        container.innerHTML = turn.html || "";
+        const text = ConversationFormats.plainText(container);
+        return container.querySelector("pre") ? text : text.trim();
+      })(),
       ...(turn.time ? { createdAt: turn.time } : {})
     }))
   };

@@ -66,14 +66,19 @@
     const modern = [...document.querySelectorAll('[data-chatgpt-search-unit-key]')]
       .filter(n => /:(user|assistant)$/.test(n.getAttribute('data-chatgpt-search-unit-key') || ''));
     let nodes = modern.length ? modern : [...document.querySelectorAll('[data-message-author-role="user"], [data-message-author-role="assistant"]')];
+    const transcript = !nodes.length ? [...document.querySelectorAll('[data-conversation-transcript] li[data-message-role]')] : [];
+    if (transcript.length) nodes = transcript;
     if (!nodes.length) nodes = [...document.querySelectorAll('article[data-testid^="conversation-turn"]')];
     nodes = nodes.filter(node => !nodes.some(other => other !== node && other.contains(node)));
     const seenKeys = new Map();
     return nodes.map(node => {
       const unitKey = node.getAttribute('data-chatgpt-search-unit-key') || '';
-      const role = node.getAttribute('data-message-author-role') || unitKey.match(/:(user|assistant)$/)?.[1] || node.querySelector('[data-conversation-role]')?.getAttribute('data-conversation-role') || node.querySelector('[data-message-author-role]')?.getAttribute('data-message-author-role');
+      const role = node.getAttribute('data-message-author-role') || unitKey.match(/:(user|assistant)$/)?.[1] || (transcript.length ? node.dataset.messageRole : '') || node.querySelector('[data-conversation-role]')?.getAttribute('data-conversation-role') || node.querySelector('[data-message-author-role]')?.getAttribute('data-message-author-role');
       if (!['user', 'assistant'].includes(role)) return null;
-      const body = modern.length ? node : node.querySelector('.markdown, .prose, .whitespace-pre-wrap') || node;
+      const transcriptBody = transcript.length && (role === 'assistant'
+        ? [...node.children].find(child => child.querySelector('[data-assistant-markdown-root]'))
+        : node.querySelector('[data-submit-message-animation-target]'));
+      const body = modern.length ? node : transcriptBody || node.querySelector('.markdown, .prose, .whitespace-pre-wrap') || node;
       const parts = [body];
       if (modern.length && role === 'assistant') {
         const block = node.parentElement;
@@ -86,7 +91,7 @@
         }
       }
       const text = (body.innerText || body.textContent || '').replace(/^(ChatGPT 說：|你說：)\s*/, '').trim() || (parts.some(p => p.querySelector('img, svg, canvas')) ? '[圖片／圖表訊息]' : '');
-      const identity = node.getAttribute('data-chatgpt-search-message-ids') || node.getAttribute('data-message-id') || unitKey || `${role}:${text}`;
+      const identity = node.getAttribute('data-chatgpt-search-message-ids') || node.getAttribute('data-message-id') || unitKey || (transcript.length && node.id) || `${role}:${text}`;
       const occurrence = seenKeys.get(identity) || 0;
       seenKeys.set(identity, occurrence + 1);
       return { key: `${identity}:${occurrence}`, role, body, parts, text, time: node.querySelector('time')?.getAttribute('datetime') || '' };
@@ -198,6 +203,16 @@
     }
   }
 
+  function isCitationFavicon(image) {
+    if (image.getAttribute('alt') !== '' || !image.closest('button[aria-haspopup="dialog"]')) return false;
+    try {
+      const source = new URL(image.currentSrc || image.src);
+      return source.origin === 'https://www.google.com' && source.pathname === '/s2/favicons';
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function prepareAssets(chosen, terms, skipFailed = false) {
     assetMarkup = new Map();
     assetFailures = [];
@@ -210,9 +225,12 @@
             const rect = node.getBoundingClientRect();
             if (((rect.width > 60 && rect.height > 40) || node.getAttribute('data-d-component') === 'icon') && !node.closest('button')) assetMarkup.set(node, svgSnapshot(node, terms));
           } else if (node.localName === 'img') {
+            // The Sources button favicon is interface decoration, not a message image.
+            if (isCitationFavicon(node) || node.closest('[hidden], .sr-only') || getComputedStyle(node).display === 'none') {
+              assetMarkup.set(node, '');
+              continue;
+            }
             mediaIndex++;
-            // UI-only / hidden images must not block exporting visible conversation content.
-            if (node.closest('[hidden], .sr-only') || getComputedStyle(node).display === 'none') {assetMarkup.set(node,'');continue;}
             const label = `第 ${turns.indexOf(turn)+1} 則訊息，第 ${mediaIndex} 張圖片`;
             try {
               const src = await embedImage(node);
@@ -347,16 +365,57 @@
     return ` class="export-rich-component" style="${escapeHtml(style.cssText)}"`;
   }
 
-  // textContent joins CSS line wrappers and ignores <br>. Read code as displayed,
-  // while retaining raw newlines when the source already stores them.
+  // Row wrappers and <br> can encode line breaks that textContent cannot see.
+  // Reading text nodes directly also retains indentation and empty rows.
   function codeText(code) {
-    const lineNodes = [...code.children].filter(el => el.matches('.line, [data-line]'));
-    if (lineNodes.length && lineNodes.length === code.children.length) {
-      return lineNodes.map(el => (el.innerText || el.textContent || '').replace(/\r\n?/g, '\n').replace(/\n$/, '')).join('\n');
+    function read(node) {
+      if (node.nodeType === Node.TEXT_NODE) return node.data.replace(/\r\n?/g, '\n');
+      if (node.nodeType !== Node.ELEMENT_NODE) return '';
+      if (node.matches('br')) return '\n';
+
+      const parts = [];
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          parts.push({ value: read(child), row: false, separator: !child.data.trim() });
+          continue;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE || child.matches('script, style, button, .sr-only, [hidden]')) continue;
+        const { display, visibility } = getComputedStyle(child);
+        if (display === 'none' || visibility === 'hidden' || visibility === 'collapse') continue;
+        const row = child.matches('.line, .cm-line, .code-line, [data-line]') || /^(block|flow-root|list-item)$/.test(display);
+        parts.push({ value: read(child), row });
+      }
+      const rows = parts.filter(part => part.row);
+      if (rows.length && parts.every(part => part.row || part.separator)) {
+        let text = '';
+        let previousRow = false;
+        let lineBreaks = 0;
+        for (const { row, value } of parts) {
+          if (!row) {
+            lineBreaks += (value.match(/\n/g) || []).length;
+            continue;
+          }
+          if (previousRow) text += '\n'.repeat(Math.max(1, lineBreaks));
+          text += value.replace(/\n$/, '');
+          previousRow = true;
+          lineBreaks = 0;
+        }
+        return text;
+      }
+      if (!rows.length) return parts.map(part => part.value).join('');
+
+      // Some renderers mix raw text with structural rows in the same block.
+      let text = '';
+      let previousWasRow = false;
+      for (const { row, value } of parts) {
+        if ((row || previousWasRow) && (text || previousWasRow) &&
+            !value.startsWith('\n') && (previousWasRow || !text.endsWith('\n'))) text += '\n';
+        text += row ? value.replace(/\n$/, '') : value;
+        previousWasRow = row;
+      }
+      return text;
     }
-    const raw = (code.textContent || '').replace(/\r\n?/g, '\n');
-    const visible = (code.innerText || '').replace(/\r\n?/g, '\n');
-    return visible.includes('\n') || code.querySelector('br') ? visible : raw;
+    return read(code);
   }
 
   function cleanNode(node, terms) {
@@ -365,8 +424,15 @@
     const tag = node.localName;
     if (assetMarkup.has(node)) return assetMarkup.get(node);
     if (node.classList.contains('sr-only') || node.hidden || getComputedStyle(node).display === 'none') return '';
-    if (tag === 'button') return [...node.querySelectorAll('img, canvas')].map(media => assetMarkup.get(media) || '').join('');
-    if (tag === 'pre' && node.querySelector('code')) return `<pre><code>${escapeHtml(redact(codeText(node.querySelector('code')), terms))}</code></pre>`;
+    if (tag === 'button') {
+      const media = [...node.querySelectorAll('img, canvas')];
+      if (media.some(item => item.localName === 'img' && isCitationFavicon(item))) {
+        const label = (node.innerText || node.textContent || '').trim().replace(/\s+/g, ' ');
+        return label ? ` <span>${escapeHtml(redact(label, terms))}</span>` : '';
+      }
+      return media.map(item => assetMarkup.get(item) || '').join('');
+    }
+    if (tag === 'pre') return `<pre><code>${escapeHtml(redact(codeText(node.querySelector('code') || node), terms))}</code></pre>`;
     if (["script", "style", "iframe", "button", "input", "textarea", "select", "form", "svg", "canvas"].includes(tag)) return "";
     if (node.classList.contains("katex")) {
       const tex = node.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
@@ -493,7 +559,7 @@
     const style = document.createElement("style");
     style.textContent = css;
     root.innerHTML = `<div class="panel" role="dialog" aria-label="ChatGPT 對話選取列印">
-      <header><div class="top"><h1>對話選取列印 · v1.7.0</h1><button class="icon" id="refresh" title="重新擷取訊息">↻</button><button class="icon" id="close" title="關閉">×</button></div>
+      <header><div class="top"><h1>對話選取列印 · v1.7.1</h1><button class="icon" id="refresh" title="重新擷取訊息">↻</button><button class="icon" id="close" title="關閉">×</button></div>
       <p class="hint">選取訊息後匯出；已顯示的圖片和流程圖會一起保留。長對話請捲動載入後按 ↻。</p></header>
       <div class="tools"><button data-select="all">全選</button><button data-select="user">只選提問</button><button data-select="assistant">只選回答</button><button data-select="none">清空</button><button data-select="invert">反選</button></div>
       <div class="search"><input type="text" id="search" placeholder="搜尋訊息內容" aria-label="搜尋訊息內容"><div class="search-actions"><span id="matches"></span><button data-select="matches">加入結果</button><button data-select="clearMatches">取消結果</button></div></div>

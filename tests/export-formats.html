@@ -3,8 +3,53 @@
 <main id="document"><article id="fixture" data-chatgpt-search-unit-key="asm:assistant"><h2>ASM 多行程式碼與匯出格式測試</h2><p>指令必須保留換行、縮排、標籤與註解。</p><pre><code class="language-asm"><span class="line">loop:</span><span class="line">    lw   t0, 0(a0)    # load word</span><span class="line">    add  t1, t0, a1</span><span class="line"></span><span class="line">    sw   t1, 0(a0)</span><span class="line">    bnez t1, loop</span></code></pre><h3>使用 br 分行</h3><pre><code>start:<br>    addi a0, a0, 4<br>    ret</code></pre><h3>原始文字換行</h3><pre><code>sum:
 	add a0, a0, a1
 	ret
-</code></pre><p id="equation"></p><table><thead><tr><th>格式</th><th>用途</th></tr></thead><tbody><tr><td>DOCX</td><td>文字、表格與數學式可編輯</td></tr><tr><td>HTML</td><td>離線保存完整排版</td></tr></tbody></table><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 90" role="img"><rect x="5" y="10" width="150" height="55" fill="#e7efe9" stroke="#31695b"/><text x="28" y="43" font-family="Arial" font-size="18">Load instruction</text><path d="M155 37H250" stroke="#31695b"/><path d="M240 32L250 37L240 42" fill="none" stroke="#31695b"/><rect x="250" y="10" width="160" height="55" fill="#e7efe9" stroke="#31695b"/><text x="275" y="43" font-family="Arial" font-size="18">Store result</text></svg><p>結尾標記 END-ASM-QA</p></article></main>
+</code></pre><p id="equation"></p><table><thead><tr><th>格式</th><th>用途</th></tr></thead><tbody><tr><td>DOCX</td><td>文字、表格與數學式可編輯</td></tr><tr><td>HTML</td><td>離線保存完整排版</td></tr></tbody></table><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 90" role="img"><rect x="5" y="10" width="150" height="55" fill="#e7efe9" stroke="#31695b"/><text x="28" y="43" font-family="Arial" font-size="18">Load instruction</text><path d="M155 37H250" stroke="#31695b"/><path d="M240 32L250 37L240 42" fill="none" stroke="#31695b"/><rect x="250" y="10" width="160" height="55" fill="#e7efe9" stroke="#31695b"/><text x="275" y="43" font-family="Arial" font-size="18">Store result</text></svg><h3>Nested highlighted rows</h3>
+<pre style="white-space:normal"><code class="language-asm"><span class="highlight"><span class="code-line"><span>ADD</span> R1,R2,R3</span>
+<span class="code-line"><br></span>
+<span class="code-line">    <span>MUL</span> R4,R1,R5</span></span></code></pre>
+<h3>Block rows without a code element</h3>
+<pre><div>next:</div><div>	ADDI R1,R1,4</div><div></div><div>	RET</div></pre>
+<h3>Python tabs in plain text</h3>
+<pre><code class="language-python">def total(values):
+	result = sum(values)
+
+	return result
+</code></pre>
+<h3>Verilog syntax highlights</h3>
+<pre><code class="language-verilog"><span data-line><span>assign</span> sum = a + b;</span><span data-line></span><span data-line><span>always</span> @(posedge clk)</span><span data-line>    q &lt;= sum;</span></code></pre>
+<h3>C source with mixed row markup</h3>
+<pre><code class="language-c">if (count &lt; limit) {<span style="display:block">    count++;</span><span style="display:block"></span>}</code></pre>
+<h3>Shell continuation with explicit breaks</h3>
+<pre><code class="language-sh">printf '%s\n' \<br>    "$first" \<br><br>    "$last"</code></pre>
+<h3>Consecutive empty code rows and hidden annotations</h3>
+<pre><code class="language-asm"><span class="cm-line">load:</span><span class="cm-line"><br></span><span class="cm-line"></span><span class="cm-line"><span hidden>line marker</span><span style="visibility:hidden">4</span>    ret</span></code></pre>
+<h3>Explicit blank line between wrappers</h3>
+<pre><code class="language-asm"><span class="line">LOAD R1,0(R2)</span>
+
+    <span class="line">STORE R1,0(R3)</span></code></pre>
+<h3>MIPS registers and branch delay slot</h3>
+<ol><li>MIPS example<pre><code class="language-mips"><span data-line>loop:</span><span data-line>    lw    $t0, 0($a0)</span><span data-line>    addiu $a0, $a0, 4</span><span data-line></span><span data-line>    bne   $a0, $a1, loop</span><span data-line>    nop</span></code></pre></li><li>Branch delay slot follows the branch instruction.</li></ol>
+<h3>C++ template, lambda and raw string</h3>
+<blockquote>C++ example<pre><code class="language-cpp">template&lt;typename T&gt;
+auto adjust(T x) {
+    const auto inc = [offset = T{2}](T n) { return n + offset; };
+
+    const char* marker = R"(```)";
+    return inc(x);
+}</code></pre></blockquote>
+<h3>Long ASM block across printed pages</h3>
+<pre><code id="long-code" class="language-asm"></code></pre>
+<p>結尾標記 END-ASM-QA</p>
+<h3>Makefile tabs and trailing whitespace</h3>
+<pre><code class="language-makefile">check:
+		@echo done&#32;&#32;
+
+</code></pre>
+</article></main>
 <script>
+document.getElementById('long-code').textContent = Array.from({length:65}, (_, i) =>
+  '    addi t0, t0, 1    # LINE-' + String(i + 1).padStart(3, '0')
+).join('\n');
 let resolvePayload;const payloadPromise=new Promise(r=>resolvePayload=r);
 window.chrome={runtime:{onMessage:{addListener(fn){window.toggle=fn}},sendMessage:async m=>{window.captured=m.payload;resolvePayload({'preview_test':m.payload});document.getElementById('chatgpt-pdf-picker-host').shadowRoot.getElementById('close').click();return {ok:true}}},storage:{local:{get:async()=>({}),set:async()=>{}},session:{get:()=>payloadPromise,remove:async()=>{}}}};
 document.getElementById('run').addEventListener('click',()=>{window.toggle({type:'TOGGLE_PANEL'});const r=document.getElementById('chatgpt-pdf-picker-host').shadowRoot;r.getElementById('export').click()});
