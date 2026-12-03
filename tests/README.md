@@ -14,6 +14,10 @@
 
 背景圖片來源、請求選項、回應格式與大小限制可執行 `node tests/background-image.cjs` 驗證。
 
+## Wide formulas in table cells
+
+Serve the repository locally and open `tests/wide-math.html?id=wide`. Each FFT stage should preserve all eight tuples and wrap between tuples without shrinking the ordinary table equations. Resize the preview and save an A4 PDF and offline HTML. The long unbreakable display formula must fit the content width, the short equations must retain their font size where they fit, and tables must keep only horizontal row rules.
+
 ## Additional formats and ASM line preservation
 
 Serve the repository locally, open `tests/export-formats.html?id=test`, then click 擷取程式碼範例. This runs the real content extraction and preview code against a synthetic conversation. The cases cover RISC-V and MIPS assembly, Python, Verilog, C, C++, Shell and Makefile. They exercise CSS line wrappers, blank lines, `br` separators, tabs, trailing whitespace, and a C++ raw literal containing three backticks. The fixture also includes equations, a table, and a diagram.

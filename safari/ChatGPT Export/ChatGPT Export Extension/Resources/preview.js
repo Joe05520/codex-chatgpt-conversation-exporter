@@ -129,6 +129,81 @@ function downloadJson(payload) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+// KaTeX keeps each visual base on one line. Add break points between complete
+// tuples, leaving TeX source and the accessible MathML representation intact.
+function breakMathAtCommas(katexElement) {
+  let depth = 0;
+  for (const base of katexElement.querySelectorAll(':scope > .katex-html > .katex-base')) {
+    const strut = base.querySelector(':scope > .katex-strut');
+    const groups = [[]];
+    let breakAfterComma = false;
+    for (const atom of base.children) {
+      if (atom === strut) continue;
+      if (breakAfterComma && !atom.classList.contains('mspace')) {
+        groups.push([]);
+        breakAfterComma = false;
+      }
+      groups.at(-1).push(atom);
+      if (atom.classList.contains('mopen')) depth++;
+      if (atom.classList.contains('mclose')) depth = Math.max(0, depth - 1);
+      if (!depth && atom.classList.contains('mpunct') && atom.textContent === ',') breakAfterComma = true;
+    }
+    if (groups.length < 2) continue;
+    const wrapped = document.createDocumentFragment();
+    for (const [index, atoms] of groups.entries()) {
+      if (index) wrapped.append(document.createElement('wbr'));
+      const line = base.cloneNode(false);
+      if (strut) line.append(strut.cloneNode(true));
+      line.append(...atoms);
+      wrapped.append(line);
+    }
+    base.replaceWith(wrapped);
+  }
+}
+
+async function fitMathForPage(root) {
+  const formulas = [...root.querySelectorAll('.math > .katex, .math > .katex-display > .katex')];
+  const cells = new Set();
+  const blocks = new Set();
+  for (const formula of formulas) {
+    const math = formula.closest('.math');
+    const cell = math.closest('td, th');
+    if (cell) {
+      cells.add(cell);
+    } else {
+      const block = math.dataset.display === 'true' ? math : math.closest('p, li, blockquote, figcaption');
+      if (block?.parentElement) blocks.add(block);
+    }
+  }
+  // Containment on flex/grid items can change their intrinsic sizing.
+  const normalBlocks = [...blocks].filter(block => !/flex|grid/.test(getComputedStyle(block.parentElement).display));
+  root.classList.add('math-width-context');
+  for (const block of normalBlocks) block.classList.add('math-width-context');
+  for (const cell of cells) {
+    // Table cells do not consistently establish inline-size containment.
+    const context = document.createElement('div');
+    context.className = 'math-width-context';
+    context.append(...cell.childNodes);
+    cell.append(context);
+  }
+  for (const formula of formulas) breakMathAtCommas(formula);
+  await document.fonts.ready;
+
+  // Record the largest indivisible span in em so CSS can fit it to either the
+  // screen or the print content width without changing the rest of the page.
+  const widths = formulas.map(formula => {
+    const fontSize = parseFloat(getComputedStyle(formula).fontSize);
+    const bases = [...formula.querySelectorAll(':scope > .katex-html > .katex-base')];
+    const maxWidth = Math.max(0, ...bases.map(base => base.getBoundingClientRect().width));
+    return fontSize > 0 && maxWidth > 0 ? maxWidth / fontSize + 0.015 : 0;
+  });
+  formulas.forEach((formula, index) => {
+    if (!widths[index]) return;
+    formula.classList.add('math-fitted');
+    formula.style.setProperty('--math-unbroken-width', widths[index].toFixed(4));
+  });
+}
+
 function render(payload) {
   const { settings, turns, source, exportedAt, warnings } = payload || {};
   if (!settings || !Array.isArray(turns) || !turns.length) throw new Error("預覽資料不完整");
@@ -174,8 +249,8 @@ function render(payload) {
   }
   const printButton = document.getElementById('print');
   printButton.disabled = true;
-  Promise.all([...documentRoot.querySelectorAll('img')].map(img => img.decode())).then(async () => {
-    await document.fonts.ready;
+  const mathLayout = fitMathForPage(documentRoot);
+  Promise.all([mathLayout, ...[...documentRoot.querySelectorAll('img')].map(img => img.decode())]).then(() => {
     printButton.disabled = mathFailed;
     if (mathFailed) {const warning=document.createElement('p');warning.textContent='有公式無法渲染，已暫停列印，請檢查公式或回報此問題。';documentRoot.prepend(warning);}
 
@@ -185,6 +260,7 @@ function render(payload) {
     warning.style.color = '#a03746';
     documentRoot.prepend(warning);
   });
+  return mathLayout;
 }
 
 document.getElementById("print").addEventListener("click", () => window.print());
@@ -195,13 +271,13 @@ document.getElementById("print").addEventListener("click", () => window.print())
     if (!id || !/^[\w-]+$/.test(id)) throw new Error("找不到預覽識別碼");
     const key = `preview_${id}`;
     const stored = await chrome.storage.session.get(key);
-    render(stored[key]);
+    const mathLayout = render(stored[key]);
     document.getElementById("markdown").addEventListener("click", () => downloadMarkdown(stored[key]));
     document.getElementById("json").addEventListener("click", () => downloadJson(stored[key]));
     const extraExport=document.getElementById('export-file');
     if(extraExport) extraExport.addEventListener('click',async()=>{
       extraExport.disabled=true;
-      try { await ConversationFormats.exportFile(document.getElementById('file-format').value,document.getElementById('document'),stored[key].settings.title||'ChatGPT conversation',{fontSize:stored[key].settings.fontSize}); }
+      try { await mathLayout; await ConversationFormats.exportFile(document.getElementById('file-format').value,document.getElementById('document'),stored[key].settings.title||'ChatGPT conversation',{fontSize:stored[key].settings.fontSize}); }
       catch(error){ const notice=document.createElement('p');notice.setAttribute('role','alert');notice.style.color='#a03746';notice.textContent='匯出失敗：'+error.message;document.getElementById('document').prepend(notice); }
       finally {extraExport.disabled=false;}
     });

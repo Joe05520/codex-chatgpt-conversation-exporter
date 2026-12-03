@@ -58,7 +58,9 @@ img { max-width: 100%; height: auto; }
 @media print { .export-rich-component { print-color-adjust:exact; -webkit-print-color-adjust:exact; } }
 
 .math[data-display="true"] { display:block; overflow-x:auto; break-inside:avoid; }
-.math .katex { white-space:normal; }
+.math[data-display] .katex { white-space:normal; }
+.math-width-context { container-type:inline-size; }
+.math .math-fitted { font-size:min(1.21em, calc((100cqi - 0.5px) / var(--math-unbroken-width))); }
 .message-body hr { height:0 !important; padding:0 !important; border:0; border-top:1px solid #ddd; margin:1em 0; background:transparent; }
 @media print { .math[data-display="true"] { overflow:visible; } }
 

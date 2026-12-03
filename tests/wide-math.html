@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wide formula regression</title>
+<link data-export-style rel="stylesheet" href="../extension/preview.css">
+<link data-export-style rel="stylesheet" href="../extension/vendor/katex/katex.min.css">
+<div class="toolbar">
+  <button id="json">JSON</button><button id="markdown">Markdown</button>
+  <select id="file-format" aria-label="格式"><option value="html">HTML</option><option value="docx">DOCX</option></select>
+  <button id="export-file">下載檔案</button><button id="print">列印</button>
+</div>
+<main id="document"></main>
+<script>
+const rows = [
+  '(0,8;0),(1,9;0),(2,10;0),(3,11;0),(4,12;0),(5,13;0),(6,14;0),(7,15;0)',
+  '(0,4;0),(1,5;0),(2,6;0),(3,7;0),(8,12;4),(9,13;4),(10,14;4),(11,15;4)',
+  '(0,2;0),(1,3;0),(4,6;4),(5,7;4),(8,10;2),(9,11;2),(12,14;6),(13,15;6)',
+  '(0,1;0),(2,3;4),(4,5;2),(6,7;6),(8,9;1),(10,11;5),(12,13;3),(14,15;7)',
+];
+const indivisible = '\\underbrace{' + 'x_{1234567890}'.repeat(18) + '}_{N}';
+function math(tex, display = false) {
+  return `<span class="math" data-display="${display}" data-tex="${tex}"></span>`;
+}
+const settings = { title: 'Wide formulas', paper: 'A4', orientation: 'portrait',
+  margin: 'normal', fontSize: 14 };
+const table = `<table><thead><tr><th>Stage</th><th>全部 pairs 與 ${math('p')}</th></tr></thead>
+  <tbody>${rows.map((tex, index) => `<tr><td>${index + 1}，距離 ${8 >> index}</td>
+    <td>${math(tex)}</td></tr>`).join('')}</tbody></table>`;
+const html = table + `<table><thead><tr><th>原樣保留</th><th>短公式</th></tr></thead>
+  <tbody><tr><td><ul><li>算式</li><li>同列圖示</li></ul></td>
+  <td>${math('p=4')} 與 ${math('q=8')}</td></tr></tbody></table>
+  <p>短公式 ${math('p=4')} 保留原字級。</p>
+  <p>不可斷開的公式仍須符合列印範圍。</p><div>${math(indivisible, true)}</div>`;
+const fixture = { settings, turns: [{ role: 'assistant', html }], warnings: [] };
+window.chrome = {storage:{session:{get:async key=>({[key]:fixture}),remove:async()=>{}}}};
+</script>
+<script src="../extension/vendor/katex/katex.min.js"></script>
+<script src="../extension/vendor/docx.js"></script>
+<script src="../extension/export-formats.js"></script>
+<script src="../extension/preview.js"></script>
